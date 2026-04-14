@@ -112,6 +112,38 @@ def load_grounding_dino():
         return grounding_dino_model
 
 
+def suppress_by_negative_boxes(
+    detections: sv.Detections,
+    negative_xyxy: np.ndarray,
+    iou_threshold: float,
+) -> sv.Detections:
+    """Drop detections whose bbox IoU with any negative bbox >= iou_threshold.
+
+    Inline IoU (numpy) instead of importing from supervision to avoid coupling
+    to its internal module layout, which has shifted between releases.
+    """
+    if len(detections.xyxy) == 0 or len(negative_xyxy) == 0:
+        return detections
+
+    pos = detections.xyxy.astype(np.float64)
+    neg = negative_xyxy.astype(np.float64)
+
+    # Pairwise intersection
+    x1 = np.maximum(pos[:, None, 0], neg[None, :, 0])
+    y1 = np.maximum(pos[:, None, 1], neg[None, :, 1])
+    x2 = np.minimum(pos[:, None, 2], neg[None, :, 2])
+    y2 = np.minimum(pos[:, None, 3], neg[None, :, 3])
+    inter = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
+
+    pos_area = (pos[:, 2] - pos[:, 0]) * (pos[:, 3] - pos[:, 1])
+    neg_area = (neg[:, 2] - neg[:, 0]) * (neg[:, 3] - neg[:, 1])
+    union = pos_area[:, None] + neg_area[None, :] - inter
+    iou = np.where(union > 0, inter / union, 0.0)
+
+    keep = (iou < iou_threshold).all(axis=1)
+    return detections[keep]
+
+
 def load_SAM():
     # Check if segment-anything library is already installed
 
